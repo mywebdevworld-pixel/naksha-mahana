@@ -6,7 +6,7 @@ import {
 } from 'react-native';
 import {
   collection, query, orderBy, onSnapshot,
-  deleteDoc, doc, getDocs, setDoc, serverTimestamp, getDoc,
+  deleteDoc, doc, getDocs, setDoc, serverTimestamp, getDoc, writeBatch,
 } from 'firebase/firestore';
 import * as ImagePicker from 'expo-image-picker';
 import { db } from '../config/firebase';
@@ -30,6 +30,8 @@ export default function AdminDashboard({ navigation }) {
   const [announcementSaving, setAnnouncementSaving] = useState(false);
   const [announcementImageUri, setAnnouncementImageUri] = useState(null); // local uri (new pick)
   const [announcementImageUrl, setAnnouncementImageUrl] = useState('');  // saved cloudinary url
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState(new Set());
 
   // Live feed of all uploads
   useEffect(() => {
@@ -42,6 +44,39 @@ export default function AdminDashboard({ navigation }) {
       setRefreshing(false);
     });
     return unsub;
+  }, []);
+
+  // Auto-delete all uploads on the last day of the month (runs once per month)
+  useEffect(() => {
+    const autoDeleteIfLastDay = async () => {
+      const now = new Date();
+      const tomorrow = new Date(now);
+      tomorrow.setDate(now.getDate() + 1);
+      const isLastDay = tomorrow.getMonth() !== now.getMonth();
+      if (!isLastDay) return;
+
+      // Check if already cleared this month
+      const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      const clearSnap = await getDoc(doc(db, 'config', 'lastCleared'));
+      if (clearSnap.exists() && clearSnap.data().monthKey === monthKey) return; // already done
+
+      // Delete all uploads in batches
+      const snap = await getDocs(collection(db, 'uploads'));
+      if (!snap.empty) {
+        const batchSize = 500;
+        const docs = snap.docs;
+        for (let i = 0; i < docs.length; i += batchSize) {
+          const batch = writeBatch(db);
+          docs.slice(i, i + batchSize).forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+        }
+      }
+
+      // Record that we cleared this month
+      await setDoc(doc(db, 'config', 'lastCleared'), { monthKey, clearedAt: serverTimestamp() });
+      Alert.alert('Monthly Reset', `All maktab uploads have been cleared for end of month (${monthKey}).`);
+    };
+    autoDeleteIfLastDay();
   }, []);
 
   // Fetch maktab list once
@@ -152,6 +187,47 @@ export default function AdminDashboard({ navigation }) {
     setFiltered(base);
   }, [search, uploads]);
 
+  const toggleSelect = (id) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedIds.size === filtered.length) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(filtered.map((u) => u.id)));
+    }
+  };
+
+  const deleteSelected = () => {
+    if (selectedIds.size === 0) return;
+    Alert.alert(
+      'Delete Selected',
+      `Delete ${selectedIds.size} selected upload(s)? This cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete', style: 'destructive',
+          onPress: async () => {
+            try {
+              const batch = writeBatch(db);
+              selectedIds.forEach((id) => batch.delete(doc(db, 'uploads', id)));
+              await batch.commit();
+              setSelectedIds(new Set());
+              setSelectMode(false);
+            } catch (e) {
+              Alert.alert('Error', 'Could not delete selected uploads.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const handleDelete = (item) => {
     Alert.alert(
       'Delete Upload',
@@ -195,21 +271,35 @@ export default function AdminDashboard({ navigation }) {
     (m) => !uploads.find((u) => u.maktabName === m.name)
   ).length;
 
-  const renderUploadCard = ({ item }) => (
-    <View style={styles.card}>
-      <View style={styles.cardHeader}>
-        <Text style={styles.maktabLabel}>{item.maktabName}</Text>
-        <Text style={styles.dateLabel}>{formatDate(item.createdAt?.toDate())}</Text>
-      </View>
-      <TouchableOpacity onPress={() => setSelectedUpload(item)}>
-        <Image source={{ uri: item.imageUrl }} style={styles.image} resizeMode="cover" />
+  const renderUploadCard = ({ item }) => {
+    const isSelected = selectedIds.has(item.id);
+    return (
+      <TouchableOpacity
+        activeOpacity={selectMode ? 0.7 : 1}
+        onPress={() => selectMode && toggleSelect(item.id)}
+        style={[styles.card, selectMode && isSelected && styles.cardSelected]}
+      >
+        <View style={styles.cardHeader}>
+          {selectMode && (
+            <TouchableOpacity onPress={() => toggleSelect(item.id)} style={styles.checkbox}>
+              <Text style={{ fontSize: 18 }}>{isSelected ? '☑' : '☐'}</Text>
+            </TouchableOpacity>
+          )}
+          <Text style={styles.maktabLabel}>{item.maktabName}</Text>
+          <Text style={styles.dateLabel}>{formatDate(item.createdAt?.toDate())}</Text>
+        </View>
+        <TouchableOpacity onPress={() => !selectMode && setSelectedUpload(item)}>
+          <Image source={{ uri: item.imageUrl }} style={styles.image} resizeMode="cover" />
+        </TouchableOpacity>
+        {item.note ? <Text style={styles.note}>{item.note}</Text> : null}
+        {!selectMode && (
+          <TouchableOpacity style={styles.deleteBtn} onPress={() => handleDelete(item)}>
+            <Text style={styles.deleteBtnText}>🗑  Delete</Text>
+          </TouchableOpacity>
+        )}
       </TouchableOpacity>
-      {item.note ? <Text style={styles.note}>{item.note}</Text> : null}
-      <TouchableOpacity style={styles.deleteBtn} onPress={() => handleDelete(item)}>
-        <Text style={styles.deleteBtnText}>🗑  Delete</Text>
-      </TouchableOpacity>
-    </View>
-  );
+    );
+  };
 
   const renderMaktabRow = ({ item }) => {
     const count = uploads.filter((u) => u.maktabName === item.name).length;
@@ -287,7 +377,34 @@ export default function AdminDashboard({ navigation }) {
       <View style={{ flex: 1 }}>
       {activeTab === 0 ? (
         <View style={{ flex: 1 }}>
-          <Text style={styles.countText}>{filtered.length} upload{filtered.length !== 1 ? 's' : ''}</Text>
+          <View style={styles.uploadToolbar}>
+            <Text style={styles.countText}>{filtered.length} upload{filtered.length !== 1 ? 's' : ''}</Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {selectMode ? (
+                <>
+                  <TouchableOpacity style={styles.toolbarBtn} onPress={toggleSelectAll}>
+                    <Text style={styles.toolbarBtnText}>
+                      {selectedIds.size === filtered.length ? 'Deselect All' : 'Select All'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.toolbarBtn, styles.toolbarBtnDanger, selectedIds.size === 0 && styles.toolbarBtnDisabled]}
+                    onPress={deleteSelected}
+                    disabled={selectedIds.size === 0}
+                  >
+                    <Text style={styles.toolbarBtnText}>🗑 Delete ({selectedIds.size})</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[styles.toolbarBtn, { backgroundColor: '#7f8c8d' }]} onPress={() => { setSelectMode(false); setSelectedIds(new Set()); }}>
+                    <Text style={styles.toolbarBtnText}>Cancel</Text>
+                  </TouchableOpacity>
+                </>
+              ) : (
+                <TouchableOpacity style={styles.toolbarBtn} onPress={() => setSelectMode(true)}>
+                  <Text style={styles.toolbarBtnText}>☑ Select</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </View>
           <FlatList
             data={filtered}
             keyExtractor={(item) => item.id}
@@ -465,6 +582,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff', borderRadius: 12, marginBottom: 14,
     overflow: 'hidden', elevation: 3,
     shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 },
+    borderWidth: 2, borderColor: 'transparent',
   },
   cardHeader: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
@@ -479,6 +597,20 @@ const styles = StyleSheet.create({
     paddingVertical: 9, alignItems: 'center', borderWidth: 1, borderColor: '#f5c6c6',
   },
   deleteBtnText: { color: '#c0392b', fontWeight: '600', fontSize: 14 },
+  cardSelected: { borderWidth: 2, borderColor: '#8e44ad' },
+  checkbox: { marginRight: 8 },
+
+  uploadToolbar: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingHorizontal: 4, marginBottom: 6,
+  },
+  toolbarBtn: {
+    backgroundColor: '#8e44ad', borderRadius: 8,
+    paddingHorizontal: 12, paddingVertical: 7,
+  },
+  toolbarBtnDanger: { backgroundColor: '#c0392b' },
+  toolbarBtnDisabled: { backgroundColor: '#bdc3c7' },
+  toolbarBtnText: { color: '#fff', fontSize: 13, fontWeight: '600' },
 
   maktabRow: {
     backgroundColor: '#fff', borderRadius: 10, marginBottom: 10, padding: 14,
