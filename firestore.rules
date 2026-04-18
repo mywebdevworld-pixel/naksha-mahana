@@ -1,0 +1,38 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper: check if the requester is an admin
+    function isAdmin() {
+      return exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // Maktab profiles
+    match /maktabs/{uid} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
+    // Admin profiles
+    match /admins/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // Config (announcements etc) — public read, only admin can write
+    match /config/{docId} {
+      allow read: if true;
+      allow write: if request.auth != null && isAdmin();
+    }
+
+    // Uploads — one doc per maktab (doc ID = uid); public read; owner can write; admin can delete
+    match /uploads/{docId} {
+      allow read: if true;
+      allow create, update: if request.auth != null
+                    && request.resource.data.uid == request.auth.uid
+                    && docId == request.auth.uid;
+      allow delete: if request.auth != null
+                    && (resource.data.uid == request.auth.uid || isAdmin());
+    }
+  }
+}

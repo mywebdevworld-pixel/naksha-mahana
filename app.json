@@ -1,0 +1,40 @@
+{
+  "expo": {
+    "name": "naksha-mahana",
+    "slug": "naksha-mahana",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      },
+      "edgeToEdgeEnabled": true
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow Naksha Mahana to save images to your gallery.",
+          "savePhotosPermission": "Allow Naksha Mahana to save images to your gallery.",
+          "isAccessMediaLocationEnabled": true
+        }
+      ]
+    ]
+  }
+}
