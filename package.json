@@ -6,7 +6,13 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "build": "eas build",
+    "build:android": "eas build --platform android",
+    "build:ios": "eas build --platform ios",
+    "preview": "eas build --profile preview",
+    "preview:android": "eas build --profile preview --platform android",
+    "preview:ios": "eas build --profile preview --platform ios"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
